@@ -8,7 +8,7 @@ ingredients that could replace it.
 | Who | Part |
 |---|---|
 | Alejandro | data (this folder), SGNS with its hyperparameter search, Scoolinary test set |
-| Stanislav | PPMI and SVD with their hyperparameter search |
+| Stanislav | PPMI and SVD with their hyperparameter search (`tune_ppmi_svd.py`) |
 | Grégoire | transformer embeddings, Recipe1MSubs evaluation (MRR, Hit@k) |
 
 ## Data and licences
@@ -110,6 +110,42 @@ On val, the number of epochs made the biggest difference: going from 5 to 100 to
 300, and `cds` hardly mattered. The surprise was W+C. On text8 it helped, but here it only beat
 W in 43 of the 240 configurations, nearly all of them weak ones (5 epochs, or `sample` 1e-5), and
 its best run reached 0.074 against 0.105 for W.
+
+## PPMI and SVD
+
+```bash
+python tune_ppmi_svd.py grid    # 150 configs on val -> results/recipes/ppmi_svd_val.csv (~20 min)
+python tune_ppmi_svd.py test    # vanilla vs val-best on test, once
+```
+
+`recipes/ppmi_svd.py` counts `#(w, c)` as the number of recipes that contain both ingredients,
+over the same vocabulary as SGNS (`min_count=5`, 4,337 ingredients, so both rank the same
+candidates). PPMI, `cds`, shifted PMI (`neg`), SVD, `eig` and `w+c` reuse `repro/ppmi_svd.py`.
+The grid covers `cds` 1.0/0.75 and `neg` 1/5/15 for both methods, and for SVD also `dim`
+50/100/300/500, `eig` 0/0.5/1 and W vs W+C. The SVD is computed once at 500 dims and cut to the
+smaller sizes. Both methods are deterministic, so test uses a single run. Embeddings are saved to
+`data/recipes/embeddings/{ppmi,svd}-{vanilla,tuned}.txt`. A PPMI vector has one value per
+ingredient (4,337), so those files are ~44 MB.
+
+Test results (every row is in `results/recipes/ppmi_svd_test.csv`):
+
+| Model | Config | MRR | Hit@1 | Hit@10 | Coverage |
+|---|---|---|---|---|---|
+| PPMI vanilla | paper Table 2: cds 1, neg 1 | 0.055 | 0.022 | 0.113 | 94.3 % |
+| PPMI tuned | val-best: cds 0.75, neg 1 | 0.062 | 0.035 | 0.112 | 94.3 % |
+| SVD vanilla | paper Table 2: cds 1, neg 1, eig 0, W only; dim 100 as vanilla SGNS | 0.058 | 0.032 | 0.098 | 94.3 % |
+| SVD tuned | val-best: dim 300, cds 1, neg 1, eig 1, W only | 0.068 | 0.037 | 0.122 | 94.3 % |
+
+On val, shifted PMI was the clear loser: `neg` 5 or 15 zeroes most of the matrix, rows go empty
+and coverage falls (down to 34 %), so the best `neg>1` model reaches 0.037 against 0.067 for
+`neg=1`. `cds=0.75` helped PPMI (0.059 → 0.067) but not SVD (best 0.071 with `cds=1`, 0.066 with
+0.75), the same as on text8. For SVD, 300 and 500 dims beat 50 and 100 (0.071 vs 0.066). `eig=1`
+came out slightly ahead of 0.5 and 0 (0.071, 0.069, 0.066), although the paper advises against it.
+As with SGNS, W+C did worse than W (0.062 vs 0.071).
+
+Tuning helps the count models far less than SGNS: +14 % MRR for PPMI and +16 % for SVD on test,
+against +75 % for SGNS. Vanilla, all three are within 0.004 of each other (0.055 to 0.058); tuned
+SGNS (0.101) is 1.5 times tuned SVD (0.068).
 
 ## Rules for training and tuning
 
