@@ -12,16 +12,17 @@ which puts Recipe1MSubs in `../data/recipe1msubs`.
 | Evaluation with a shared candidate set, GISMo baselines, back-off | `run_eval.py`, `subeval/` |
 | Popularity prior, ensembles, back-off hybrid | `tune_combo.py`, `subeval/combine.py` |
 | Bootstrap CIs, seen/unseen pairs, neighbours | `analyze.py` |
-| **Stand-in** PPMI/SVD/SGNS on Recipe1M train lists, only to test the pipeline | `classic_recipes.py` |
+| Pipeline test only, no reported numbers (see below) | `classic_recipes.py` |
 
 `run_eval.py --mode own` follows the same protocol as `recipes/evaluate.py`: the model's own
 vocabulary is the candidate set, the source is excluded, ties count against the model, and an
 uncovered pair scores 0. On the same vectors the two give the same MRR. `--mode common`
 additionally gives every model the same candidates.
 
-The PPMI/SVD/SGNS numbers below come from `classic_recipes.py`. These are quick **stand-ins**
-trained on the 31k Recipe1M train ingredient lists, not the team's Open Recipes models. They will
-be replaced by Alejandro's SGNS and Stanislav's PPMI/SVD.
+`classic_recipes.py` trains PPMI/SVD/SGNS on the Recipe1MSubs *train* ingredient lists. It was
+only used to test the pipeline before the team's models existed. Recipe1MSubs is for evaluation
+only, so none of its numbers are reported here. The team's models are Alejandro's SGNS and
+Stanislav's PPMI/SVD, both trained on Open Recipes.
 
 Commands below use paths relative to `transformers/`. Heavy outputs (`vectors/`, `results/`,
 `shared/`) are git-ignored.
@@ -99,7 +100,9 @@ python -m unittest discover -s tests
 | Filtering | Off by default. `--filtered` removes the other gold targets of the same (recipe, source) | The paper's text says it accepts "all valid target ingredients as correct answers", but its Table 1 numbers can only be reproduced unfiltered (`filter=False` in its README). Filtering adds about 1 MRR point |
 | Recipe context | Not used | Our embeddings are context-free. Compare with GISMo's context-free numbers |
 
-Baselines (context-free, fitted on the **train** split only):
+Baselines (context-free, fitted on the **train** split only). `freq`, `pair-freq` and the
+`gismo-*` baselines read the train *substitution pairs*, so they are supervised: report them
+apart from the embeddings, which use no substitution data.
 
 - `freq`: how often each ingredient is a substitution target (popularity).
 - `pair-freq`: count of (source → candidate) in train, with ties broken by `freq`. This is
@@ -113,7 +116,7 @@ Baselines (context-free, fitted on the **train** split only):
   separated by tabs). Ingredients that appear together are complements more than
   substitutes, which makes this a useful weak baseline.
 
-## Reference numbers (FlavorGraph candidates, 6,653)
+## Supervised baselines and the GISMo check (FlavorGraph candidates, 6,653)
 
 The split sizes match the paper exactly: 49,044 / 10,729 / 10,747 pairs.
 
@@ -150,7 +153,7 @@ not substitutes.
 ## Hugging Face embeddings (transformers part)
 
 `embed_hf.py` encodes every FlavorGraph ingredient name on its own (`olive_oil` →
-"olive oil"), so the vector does not depend on the recipe, like SGNS / PPMI / SVD. It writes
+"olive oil"), so the vector does not depend on the recipe, like the team's SGNS and PPMI/SVD. It writes
 the shared `.npz` format. It runs on CPU, offline from the Hugging Face cache, in about 90 s
 per model.
 
@@ -179,7 +182,7 @@ BGE, mean of the last layer for BERT.
 | bge tuned (template, cls, all layers) | 4.39 / 1.13 / 3.57 / 10.54 | 4.08 / 1.03 / 3.51 / 9.55 |
 | bert_avg vanilla | 3.35 / 1.32 / 3.42 / 7.76 | 3.16 / 1.24 / 3.08 / 7.33 |
 | bert_avg tuned (template, mean, last 4) | 5.67 / 3.41 / 5.22 / 11.06 | 5.29 / 3.10 / 4.86 / 10.30 |
-| freq (baseline) | 5.71 / 2.56 / 4.92 / 11.81 | 5.68 / 2.45 / 4.93 / 11.98 |
+| *freq (supervised baseline)* | *5.71 / 2.56 / 4.92 / 11.81* | *5.68 / 2.45 / 4.93 / 11.98* |
 
 What the grid and the neighbours show:
 
@@ -201,82 +204,75 @@ What the grid and the neighbours show:
 analysis and for significance tests between models, such as a paired bootstrap on the
 reciprocal ranks (`analyze.py`, below).
 
-## Provisional classic models (`classic_recipes.py`)
+## Results with the team's evaluation (`recipes/evaluate.py`)
 
-These models stand in until the team's Open Recipes models are ready. They use the same
-methods and knobs as Levy et al., trained on the ingredient lists of the **31,097 train
-recipes** of Recipe1MSubs (5,484 ingredients). The context is the whole recipe.
+`export_shared.py` writes the vectors with `recipes.embeddings.save_embeddings`, keeping the
+6,632 canonical Recipe1MSubs names, and scores them with `recipes.evaluate`. Coverage is 100 %,
+and the numbers are fractions, as in `results/recipes/sgns_test.csv`. Full table:
+`../results/recipes/transformers_test_val.csv`.
 
-```bash
-python classic_recipes.py --data-dir ../data/recipe1msubs --grid --out results/val_classic_grid.csv
-python classic_recipes.py --data-dir ../data/recipe1msubs --method sgns --cds 1 --neg 15 --dim 100 --epochs 30 --out-vectors vectors/sgns_recipes.npz
-```
-
-The grid covers 84 settings: PPMI (cds × neg), SVD (cds × neg × dim × eig × w+c) and SGNS
-(dim × neg × cds × epochs × w+c). The best settings on val were:
-
-- PPMI: cds=0.75.
-- SVD: dim=100, eig=1, cds=1.
-- SGNS: neg=15, dim=100, cds=1, 30 epochs, no w+c.
-
-On recipes, eig=1 and cds=1 win, which is the opposite of Levy et al.'s rules of thumb.
-
-## Joint evaluation, test (`results/test_all.csv`, common mode, 5,484 candidates)
-
-| Model | Vanilla MRR | Tuned MRR | Tuned H@1 | Tuned H@10 |
+| Model | Val MRR | Test MRR | Test Hit@1 | Test Hit@10 |
 |---|---|---|---|---|
-| PPMI | 3.89 | 4.12 | 1.45 | 8.93 |
-| SVD | 2.54 | 5.20 | 2.33 | 9.43 |
-| SGNS | 4.74 | **6.27** | 3.63 | 11.17 |
-| BGE | 3.91 | 4.47 | 1.15 | 10.67 |
-| Averaged BERT | 3.37 | 5.63 | 3.25 | 11.03 |
-| Contextual BERT (`embed_context.py`, layer 8) | – | 5.02 | 2.32 | 10.36 |
-| Contextual BGE (`embed_context.py`, layer 12) | – | 4.92 | 1.22 | **13.05** |
-| freq | | 5.79 | 2.49 | 12.24 |
-| pair-freq | | 30.21 | 19.56 | 52.26 |
-| pmi | | 0.29 | 0.01 | 0.26 |
+| BGE vanilla | 0.037 | 0.036 | 0.008 | 0.077 |
+| BGE tuned | 0.044 | 0.041 | 0.010 | 0.095 |
+| Averaged BERT vanilla | 0.033 | 0.032 | 0.012 | 0.073 |
+| Averaged BERT tuned | 0.057 | **0.053** | **0.031** | 0.103 |
+| Contextual BERT, layer 8 † | 0.052 | 0.049 | 0.023 | 0.100 |
+| Contextual BGE, layer 12 † | 0.050 | 0.048 | 0.012 | **0.128** |
 
-Vanilla means the default settings. For PPMI that is cds=1. For SVD it is eig=0 and 300
-dimensions. For SGNS it is word2vec's defaults (neg=5, cds=0.75, 10 epochs). For the
-transformers it means no template.
+† `embed_context.py` averages each ingredient's contextual vector over up to 30 ingredient lists.
+These lists come from the Recipe1MSubs *train* recipes. They contain no substitution pairs, but
+the corpus is Recipe1MSubs, so these two rows should be rebuilt from Open Recipes
+(`../data/recipes/ingredients.txt`) before they go in the report.
 
-## Combinations (`tune_combo.py`, `subeval/combine.py`)
+For reference, the team's models score as follows on test, ranking their own 4,337
+ingredients (`min_count=5`): SGNS tuned 0.101 (Alejandro), SVD tuned 0.068 and PPMI tuned
+0.062 (Stanislav). These numbers are not directly comparable with the table above, which ranks
+6,632 ingredients. Fewer candidates make the task easier, so the final table puts every model on
+one candidate set (`run_eval.py --mode common`).
 
-For one source, each component's scores are standardized over the candidates and then
-summed with weights. `logfreq` is log(1 + how often the candidate is a target in train), a
-popularity prior. `pair-backoff` puts the seen (source, target) pairs first, so the other
-components only order the rest. Weights are chosen on val, and test is scored once.
+## Supervised signals: popularity prior and back-off (`tune_combo.py`)
 
-| Setting (best on val) | Test MRR | H@1 | H@10 |
+Everything in this section reads the train substitution pairs, so it belongs in its own
+"supervised" block of the report, apart from the embeddings.
+
+- `logfreq` is log(1 + how often the candidate is a target in train), a popularity prior.
+- `pair-backoff` ranks the (source, target) pairs seen in train first, so the other components
+  only order the rest.
+- For one source, each component's scores are standardized over the candidates and then summed
+  with weights. Weights are chosen on val, and test is scored once.
+
+Test results on 6,653 candidates, using the transformers only, in %:
+
+| Setting (best on val) | MRR | H@1 | H@10 |
 |---|---|---|---|
-| bge + 0.5·logfreq | 10.84 | 5.59 | 22.18 |
-| sgns + 1·logfreq | 13.83 | 6.43 | 29.73 |
-| **sgns + 0.75·bge + 1·logfreq** | **15.22** | 7.34 | 32.55 |
-| pair-backoff + logfreq (= pair-freq) | 30.21 | 19.56 | 52.26 |
-| **pair-backoff + sgns + 1·bge + 1·logfreq** | **30.98** | 19.94 | 54.03 |
+| freq (popularity alone) | 5.68 | 2.45 | 11.98 |
+| bert_avg + 0.75·logfreq | 9.21 | 4.53 | 17.01 |
+| bge + 0.5·logfreq | 10.57 | 5.40 | 21.65 |
+| bge + 0.25·bert_avg + 1·logfreq | 10.99 | 5.79 | 21.88 |
+| pair-freq (pair-backoff + logfreq) | 29.56 | 19.10 | 51.16 |
+| pair-backoff + bge + 0.5·logfreq | 30.02 | 19.34 | 52.17 |
 
-For comparison, the GISMo paper's test MRRs are Food2Vec 9.65, FoodBERT 9.32 and GISMo
-31.51. Their language-model baselines use no popularity prior. The prior and pair-freq use
-the train substitutions, which is a light supervised signal. The embeddings alone use none.
+The prior helps any embedding a lot. These combinations should be rerun with the team's SGNS
+and PPMI/SVD vectors once all models are on one candidate set. For context, the GISMo paper
+reports Food2Vec 9.65, FoodBERT 9.32 and GISMo 31.51. Their language-model baselines use no
+popularity prior, so they compare with the embeddings alone, not with this block.
 
-## Analysis (`analyze.py` → `results/analysis_test.md`)
+## Analysis (`analyze.py`)
 
-The analysis reports bootstrap confidence intervals, paired tests between every pair of
-models, results split into seen and unseen pairs and by source frequency, and top-5
-neighbours. The main findings:
+The analysis reports bootstrap confidence intervals, paired tests between every pair of models,
+results split into seen and unseen pairs and by source frequency, and top-5 neighbours. Results
+below are on test, 6,653 candidates, transformers and baselines only.
 
-- **35% of test pairs are unseen in train.** On those pairs pair-freq gets 0.82 MRR and
-  sgns + bge + logfreq gets 4.17. The +0.77 of the back-off hybrid over pair-freq
-  (p < 0.001) comes from unseen pairs and from rare sources.
-- **The neighbours show four kinds of similarity.**
-  - SGNS finds substitutes, because they share contexts: margarine for butter, stock for broth.
-  - SVD with eig=1 finds complements, because they appear in the same recipes: flour and egg for butter.
-  - BGE finds names that look alike: apple butter.
-  - BERT finds the same food category: milk and cream.
-- **Recipe context hurts BERT but helps BGE.** Each vector is averaged over up to 30 recipes
-  per ingredient. Contextual BERT scores 5.02, against 5.63 when it encodes the name alone
-  with a template: the words next to an ingredient in a list are its complements. Contextual
-  BGE improves on BGE alone (4.92 against 4.47) and has the best Hit@10 of every single model
-  (13.05). In combinations, though, plain BGE does better (sgns + bge + prior 15.22, against
-  14.13 with ctx_bge). Encoding takes 25 to 40 min per model on CPU. The `*_layers.npz` files
-  keep every layer, about 265 MB each.
+- **pair-freq is strong because most test pairs were already seen in train.** 64.5 % of the
+  test pairs (6,932 of 10,747) appear in train. pair-freq scores 45.4 MRR on those and 0.81 on
+  the 3,815 unseen ones. On unseen pairs the embeddings do better than any count of train
+  pairs: BGE 2.20, averaged BERT 1.93, freq 1.62.
+- **The transformers find look-alike names and food categories, not substitutes.** For
+  `butter`, BGE returns `apple_butter` and `honey_butter`, and averaged BERT returns milk and
+  cream. The train substitutes for butter are olive oil and margarine.
+- **Recipe context hurts BERT and helps BGE** (rows marked † above). Contextual BERT scores
+  0.049 against 0.053 for BERT encoding the name alone with a template: the words next to an
+  ingredient in a list are its complements. Contextual BGE improves on BGE alone, 0.048 against
+  0.041, and has the best Hit@10 of the transformers, 0.128. Encoding takes 25 to 40 min per
+  model on CPU.
