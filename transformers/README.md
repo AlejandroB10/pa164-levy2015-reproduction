@@ -231,6 +231,53 @@ ingredients (`min_count=5`): SGNS tuned 0.101 (Alejandro), SVD tuned 0.068 and P
 6,632 ingredients. Fewer candidates make the task easier, so the final table puts every model on
 one candidate set (`run_eval.py --mode common`).
 
+## Final table: every model on the same candidates
+
+This table uses `run_eval.py --mode common` on test. All models rank the same 4,337 candidates,
+the ingredients every model has a vector for, on the same 10,135 pairs (94.3 % of test). Numbers
+are in %. They match `mrr_covered` of `recipes/evaluate.py`, for example SGNS 10.68 against
+0.1068. Files: `../results/recipes/final_test_common.csv`, and for confidence intervals, paired
+bootstrap and neighbours, `../results/recipes/final_analysis_test.md`.
+
+The vectors used:
+- PPMI and SVD: Stanislav's release `vectors-ppmi-svd`.
+- SGNS: retrained with `recipes/sgns.py` and Alejandro's settings (seed 1, `PYTHONHASHSEED=0`,
+  one worker). It reproduces `results/recipes/sgns_test.csv` exactly: test MRR 0.100695 tuned
+  and 0.058082 vanilla.
+- Transformers: release `vectors-transformers`.
+
+| Model | Family | Vanilla MRR | Tuned MRR | Tuned 95 % CI | Tuned Hit@1 | Tuned Hit@10 |
+|---|---|---|---|---|---|---|
+| **SGNS** | prediction | 6.16 | **10.68** | [10.16, 11.14] | **5.83** | **21.28** |
+| SVD | count | 6.19 | 7.21 | [6.82, 7.62] | 3.96 | 12.89 |
+| PPMI | count | 5.80 | 6.62 | [6.24, 7.04] | 3.69 | 11.89 |
+| Averaged BERT | transformer | 3.66 | 6.07 | [5.71, 6.45] | 3.44 | 11.76 |
+| BGE | transformer | 4.47 | 4.83 | [4.55, 5.10] | 1.26 | 11.62 |
+| *freq (supervised)* | | | *5.90* | *[5.56, 6.22]* | *2.53* | *12.52* |
+| *pair-freq (supervised)* | | | *30.95* | *[30.22, 31.65]* | *20.07* | *53.45* |
+
+Paired bootstrap (2,000 resamples), with p < 0.001 unless noted:
+- SGNS beats every other embedding, by 3.5 to 5.9 MRR.
+- SVD beats PPMI (+0.58) and averaged BERT (+1.14). PPMI beats averaged BERT (+0.56, p = 0.03).
+- Averaged BERT and freq are not distinguishable (+0.17, p = 0.51).
+- BGE is below freq (−1.07).
+- Vanilla SGNS and vanilla SVD are tied (−0.03, p = 0.83).
+
+What this says about the project question:
+- **An in-domain neural model wins, an off-the-shelf transformer does not.** Tuned SGNS is the
+  best embedding by a wide margin. Both count models beat both transformers, and the
+  transformers do no better than popularity.
+- **Before tuning, the choice of algorithm hardly matters.** Vanilla SGNS, SVD and PPMI are
+  within 0.4 MRR of each other. Tuning then separates them: SGNS gains +4.5, mostly from 100
+  epochs, while SVD gains +1.0 and PPMI +0.8. Here the hyperparameters decide which algorithm
+  wins, which echoes Levy et al.
+- **On the 3,341 pairs never seen in train,** pair-freq drops to 0.77 MRR. SGNS keeps 2.81, and
+  every embedding stays at or above 1.56.
+- **Neighbours.** SGNS returns substitutes (butter → margarine, chicken broth → chicken stock,
+  vegetable broth, beef broth; walnut → pecan). PPMI and SVD return complements from the same
+  recipes (chicken broth → celery, garlic; sour cream → cheddar, salsa). BGE matches look-alike
+  names and BERT the food category.
+
 ## Supervised signals: popularity prior and back-off (`tune_combo.py`)
 
 Everything in this section reads the train substitution pairs, so it belongs in its own
